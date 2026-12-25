@@ -3,6 +3,7 @@ import copy
 import math
 import pickle
 import argparse
+import functools
 
 import numpy as np
 import multiprocessing as mp
@@ -315,6 +316,22 @@ def simulate_fog(p: ParameterSet, pc: np.ndarray, noise: int, gain: bool = False
     return augmented_pc, simulated_fog_pc, info_dict
 
 
+def augment_file(i: int, parameter_set: ParameterSet, all_paths: List[str], dst_folder: str, n_features: int) -> None:
+
+    # Every worker process starts with the same RNG, so files that run at the same time got the same noise.
+    # One seed per file gives different noise, and the same result for every number of CPUs.
+    global RNG
+    RNG = np.random.default_rng(seed=[42, i])
+
+    points = np.fromfile(all_paths[i], dtype=np.float32)
+    points = points.reshape((-1, n_features))
+
+    points, _, _ = simulate_fog(parameter_set, points, 10)
+
+    lidar_save_path = os.path.join(dst_folder, os.path.basename(all_paths[i]))
+    points.astype(np.float32).tofile(lidar_save_path)
+
+
 if __name__ == '__main__':
 
     args = parse_arguments()
@@ -350,18 +367,11 @@ if __name__ == '__main__':
 
             parameter_set = ParameterSet(alpha=available_alpha, gamma=0.000001)
 
-            def _map(i: int) -> None:
-
-                points = np.fromfile(all_paths[i], dtype=np.float32)
-                points = points.reshape((-1, args.n_features))
-
-                points, _, _ = simulate_fog(parameter_set, points, 10)
-
-                lidar_save_path = os.path.join(dst_folder, all_files[i])
-                points.astype(np.float32).tofile(lidar_save_path)
+            augment = functools.partial(augment_file, parameter_set=parameter_set, all_paths=all_paths,
+                                        dst_folder=dst_folder, n_features=args.n_features)
 
             n = len(all_files)
 
             with mp.Pool(args.n_cpus) as pool:
 
-                l = list(tqdm(pool.imap(_map, range(n)), total=n))
+                l = list(tqdm(pool.imap(augment, range(n)), total=n))
